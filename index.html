@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Treinador LIBRAS — Hand Tracking (A-Frame via jsDelivr)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- A-Frame via jsDelivr (HTTPS) -->
+  <script src="https://cdn.jsdelivr.net/npm/aframe@1.4.2/dist/aframe.min.js"></script>
+  <style>
+    .fallback {
+      position: fixed; inset: 12px auto auto 12px; padding: 8px 10px;
+      background: rgba(0,0,0,.6); color: #fff; font: 14px/1.4 system-ui,Segoe UI,Arial;
+      border-radius: 8px; max-width: 420px; z-index: 9999;
+    }
+  </style>
+</head>
+<body>
+  <div class="fallback">
+    1) Hospede em <b>HTTPS</b> • 2) Abra no <b>Quest Browser</b> • 3) Ative <b>Hand Tracking</b> • 4) Clique “Entrar em VR”.<br/>
+    Dentro do VR: faça o gesto <b>PINÇA</b> (thumb-tip encosta em index-tip) por ~0,5s.
+  </div>
+
+  <a-scene renderer="antialias: true" background="color: #0f1117">
+    <a-entity light="type: ambient; intensity: 0.8"></a-entity>
+    <a-entity light="type: directional; intensity: 0.6" position="1 2 1"></a-entity>
+    <a-plane rotation="-90 0 0" width="10" height="10" color="#1b1f2a"></a-plane>
+
+    <a-entity id="hud" position="0 1.6 -1.3">
+      <a-plane width="1.9" height="1.0" color="#000" opacity="0.55"></a-plane>
+      <a-text id="statusText" value="Verificando WebXR..." width="1.8" color="#fff" position="-0.9 0.35 0.01"></a-text>
+      <a-text id="hintText" value="Gesto alvo: PINÇA (aproxime polegar e indicador)" width="1.8" color="#9bd" position="-0.9 0.12 0.01"></a-text>
+
+      <a-box id="btnEnterVR" position="-0.55 -0.22 0.02" width="0.9" height="0.22" depth="0.02" color="#5ec8f8"></a-box>
+      <a-text value="Entrar em VR" color="#001a26" position="-0.86 -0.26 0.03" width="1.6"></a-text>
+
+      <a-box id="btnToggleJoints" position="0.55 -0.22 0.02" width="0.9" height="0.22" depth="0.02" color="#ffd166"></a-box>
+      <a-text id="toggleLabel" value="Juntas: LIGADAS" color="#4a3a00" position="0.15 -0.26 0.03" width="1.6"></a-text>
+
+      <a-text id="resultText" value="" color="#8ef58e" position="-0.9 -0.55 0.01" width="1.8"></a-text>
+    </a-entity>
+
+    <a-entity id="rig">
+      <a-entity camera look-controls position="0 1.6 0"></a-entity>
+    </a-entity>
+
+    <a-entity id="leftHand"  hand-tracking-controls="hand: left"></a-entity>
+    <a-entity id="rightHand" hand-tracking-controls="hand: right"></a-entity>
+
+    <a-entity id="leftJoints"></a-entity>
+    <a-entity id="rightJoints"></a-entity>
+
+    <a-entity id="ghost" position="0.35 1.45 -1.1">
+      <a-text value="Ghost: PINÇA" color="#ccc" position="-0.2 0.12 0"></a-text>
+      <a-sphere id="ghostThumb" radius="0.02" color="#9d79ff"></a-sphere>
+      <a-sphere id="ghostIndex" radius="0.02" color="#9d79ff"></a-sphere>
+    </a-entity>
+  </a-scene>
+
+  <script>
+    const JOINTS = [
+      'wrist',
+      'thumb-metacarpal','thumb-phalanx-proximal','thumb-phalanx-distal','thumb-tip',
+      'index-finger-metacarpal','index-finger-phalanx-proximal','index-finger-phalanx-intermediate','index-finger-phalanx-distal','index-finger-tip',
+      'middle-finger-metacarpal','middle-finger-phalanx-proximal','middle-finger-phalanx-intermediate','middle-finger-phalanx-distal','middle-finger-tip',
+      'ring-finger-metacarpal','ring-finger-phalanx-proximal','ring-finger-phalanx-intermediate','ring-finger-phalanx-distal','ring-finger-tip',
+      'pinky-finger-metacarpal','pinky-finger-phalanx-proximal','pinky-finger-phalanx-intermediate','pinky-finger-phalanx-distal','pinky-finger-tip'
+    ];
+    const statusText = document.getElementById('statusText');
+    const resultText = document.getElementById('resultText');
+    const toggleLabel = document.getElementById('toggleLabel');
+    let jointsVisible = true;
+
+    function distance(a, b){
+      const dx=a.x-b.x, dy=a.y-b.y, dz=a.z-b.z;
+      return Math.hypot(dx,dy,dz);
+    }
+
+    function createJointMarkers(containerEl) {
+      JOINTS.forEach((name) => {
+        const s = document.createElement('a-sphere');
+        s.setAttribute('radius', name.includes('tip') ? 0.008 : 0.01);
+        s.setAttribute('color', name.includes('tip') ? '#ffd166' : '#06d6a0');
+        s.dataset.jointName = name;
+        containerEl.appendChild(s);
+      });
+    }
+
+    createJointMarkers(document.getElementById('leftJoints'));
+    createJointMarkers(document.getElementById('rightJoints'));
+
+    document.getElementById('btnToggleJoints').addEventListener('click', () => {
+      jointsVisible = !jointsVisible;
+      toggleLabel.setAttribute('value', `Juntas: ${jointsVisible ? 'LIGADAS' : 'DESLIGADAS'}`);
+      ['leftJoints','rightJoints'].forEach(id => {
+        document.getElementById(id).setAttribute('visible', jointsVisible ? 'true' : 'false');
+      });
+    });
+
+    document.getElementById('btnEnterVR').addEventListener('click', () => {
+      const vrBtn = document.querySelector('.a-enter-vr-button');
+      if (vrBtn) vrBtn.click();
+    });
+
+    (async function checkXR(){
+      const xr = navigator.xr;
+      if (!xr) { statusText.setAttribute('value', 'WebXR não disponível neste navegador.'); return; }
+      const immersive = await xr.isSessionSupported?.('immersive-vr');
+      if (!immersive) { statusText.setAttribute('value', 'VR imersivo não suportado. Use Meta Quest.'); return; }
+      statusText.setAttribute('value', 'OK! Ative Hand Tracking no dispositivo e clique “Entrar em VR”.');
+    })();
+
+    AFRAME.registerComponent('trainer-pincha', {
+      schema: { holdMs: {default: 500}, threshold: {default: 0.02} },
+      init(){
+        this.accumPinchMs = 0;
+        this.lastT = performance.now();
+      },
+      tick(){
+        const sceneEl = this.el.sceneEl;
+        const xrSession = sceneEl.renderer.xr.getSession?.();
+        if (!xrSession) return;
+
+        const now = performance.now();
+        const dt = now - this.lastT;
+        this.lastT = now;
+
+        const refSpace = sceneEl.renderer.xr.getReferenceSpace?.();
+        if (!refSpace) return;
+
+        let posesRight = null, posesLeft = null;
+        xrSession.inputSources.forEach((input) => {
+          if (!input.hand) return;
+          const handedness = input.handedness;
+          const container = document.getElementById(handedness === 'left' ? 'leftJoints' : 'rightJoints');
+          if (!container) return;
+
+          const poses = {};
+          JOINTS.forEach((j) => {
+            const js = input.hand.get(j);
+            if (!js) return;
+            const p = xrSession.getPose(js, refSpace);
+            if (p) poses[j] = p.transform.position;
+          });
+
+          Array.from(container.children).forEach((child) => {
+            const name = child.dataset.jointName;
+            const p = poses[name];
+            if (!p) { child.setAttribute('visible','false'); return; }
+            child.setAttribute('visible','true');
+            child.object3D.position.set(p.x, p.y, p.z);
+          });
+
+          if (handedness === 'right') posesRight = poses;
+          if (handedness === 'left') posesLeft = poses;
+        });
+
+        if (posesRight && posesRight['thumb-tip'] && posesRight['index-finger-tip']) {
+          const d = distance(posesRight['thumb-tip'], posesRight['index-finger-tip']);
+          if (d < this.data.threshold) {
+            this.accumPinchMs += dt;
+            if (this.accumPinchMs >= this.data.holdMs) {
+              resultText.setAttribute('value', '✅ PINÇA CORRETA!');
+            } else {
+              const pct = Math.min(100, Math.round(100 * this.accumPinchMs / this.data.holdMs));
+              resultText.setAttribute('value', `Segure a pinça… ${pct}%`);
+            }
+          } else {
+            this.accumPinchMs = 0;
+            if (resultText.getAttribute('value') !== '✅ PINÇA CORRETA!') {
+              resultText.setAttribute('value', '');
+            }
+          }
+        }
+
+        const t = (now / 1000) % 2.0;
+        const phase = t < 1 ? t : 2 - t;
+        const open = 0.08, closed = 0.012;
+        const currentGap = closed + (open - closed) * phase;
+        const gt = document.getElementById('ghostThumb').object3D.position;
+        const gi = document.getElementById('ghostIndex').object3D.position;
+        gt.set(-currentGap/2, 0, 0);
+        gi.set( currentGap/2, 0, 0);
+      }
+    });
+
+    document.querySelector('a-scene').setAttribute('trainer-pincha', 'holdMs: 500; threshold: 0.02');
+  </script>
+</body>
+</html>
